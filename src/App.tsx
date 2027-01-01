@@ -1,0 +1,1 @@
+import Dashboard from './components/Dashboard';import PopupCompanion from './components/PopupCompanion';export default function App(){return <><Dashboard/><PopupCompanion/></>}

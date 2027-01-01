@@ -1,0 +1,20 @@
+IMPORTANT GITHUB REPLACEMENT STEPS
+
+1. Extract this ZIP. Upload the CONTENTS of this folder to the ROOT of the
+   existing Sara-assistant repository. package.json must be visible directly
+   on the repository Code page, not inside another chibi-ai-assistant folder.
+2. In the repository, DELETE the old file:
+   .github/workflows/android-build.yml
+3. Add the new file from this ZIP:
+   .github/workflows/sara-android-build.yml
+4. Commit the deletion and addition to main (or master).
+5. Open Actions and run: SARA Android APK Build (Fixed).
+
+The previous error screenshot still shows setup-node trying to find an npm
+lockfile. That means GitHub ran a workflow that enables npm dependency caching; it did not
+run the cache-free workflow in the previous ZIP. This new workflow has no
+`cache: npm` setting and checks that package.json is at repository root.
+
+This workflow has not been confirmed by a completed GitHub Actions run. A
+successful Node setup only clears the first error; later TypeScript/Gradle
+errors, if any, must be fixed from their own logs.
