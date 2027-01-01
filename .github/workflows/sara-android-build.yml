@@ -1,3 +1,4 @@
+
 name: SARA Android APK Build
 
 on:
@@ -25,111 +26,222 @@ jobs:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
+      # 1. Checkout source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Setup Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Setup Java
+      # 3. Setup Java
+      - name: Setup Java JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      # 4. Validate project root
       - name: Validate project files
+        shell: bash
         run: |
-          test -f package.json
+          set -euo pipefail
+
+          test -f package.json || {
+            echo "::error::package.json missing"
+            exit 1
+          }
+
           test -f capacitor.config.ts || \
-          test -f capacitor.config.json
+          test -f capacitor.config.json || \
+          test -f capacitor.config.js || {
+            echo "::error::Capacitor config missing"
+            exit 1
+          }
 
-      - name: Find Android SDK
+          test -f vite.config.ts || {
+            echo "::error::vite.config.ts missing"
+            exit 1
+          }
+
+          echo "Project validation successful"
+
+      # 5. Find Android SDK Manager
+      - name: Find Android SDK Manager
+        shell: bash
         run: |
-          test -d "$ANDROID_HOME"
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)
+          set -euo pipefail
 
-          test -n "$SDKMANAGER"
+          SDK="$ANDROID_HOME"
+
+          if [ ! -d "$SDK" ]; then
+            echo "::error::Android SDK directory not found"
+            exit 1
+          fi
+
+          SDKMANAGER=$(find "$SDK/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null \
+            | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found"
+            exit 1
+          fi
+
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
 
-      - name: Accept Android licenses
-        run: |
-          yes | "$SDKMANAGER" \
-            --sdk_root="$ANDROID_HOME" --licenses || true
+          echo "Android SDK found"
+          "$SDKMANAGER" --version
 
-      - name: Install Android packages
+      # 6. Accept Android licenses
+      - name: Accept Android SDK licenses
+        shell: bash
         run: |
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+          set -e
+
+          yes | "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --licenses || true
+
+      # 7. Install required Android SDK packages
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
+          echo "Android SDK packages installed"
+
+      # 8. Install npm dependencies
       - name: Install npm dependencies
+        shell: bash
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-          fi
+          set -euo pipefail
 
-      - name: Validate dependencies
-        run: npm ls --depth=0
+          npm install --no-audit --no-fund
 
+      # 9. Validate dependencies
+      - name: Validate project dependencies
+        shell: bash
+        run: |
+          npm ls --depth=0
+
+          npm ls @capacitor/core
+          npm ls @capacitor/android
+          npm ls @capacitor/cli
+
+      # 10. Validate Vite configuration
+      - name: Validate Vite configuration
+        run: |
+          npx vite --version
+
+      # 11. Build React and Vite application
       - name: Build web application
         run: npm run build
 
-      - name: Verify web output
-        run: test -s dist/index.html
-
-      - name: Verify Capacitor Android dependency
+      # 12. Verify web output
+      - name: Verify web build
         run: |
-          npm ls @capacitor/core @capacitor/android
-          npx cap --version
+          test -s dist/index.html || {
+            echo "::error::dist/index.html missing"
+            exit 1
+          }
 
+          echo "Web build successful"
+
+      # 13. Generate Android project
       - name: Prepare Android project
+        shell: bash
         run: |
+          set -euo pipefail
+
           if [ ! -d android ]; then
             npx cap add android
           fi
 
-      - name: Sync Capacitor
-        run: npx cap sync android
+          test -d android
 
-      - name: Validate Gradle wrapper
+      # 14. Sync Capacitor
+      - name: Sync Capacitor Android
         run: |
+          npx cap sync android
+
+      # 15. Validate generated Android project
+      - name: Validate Android project
+        shell: bash
+        run: |
+          set -euo pipefail
+
           test -f android/gradlew
+
+          if [ ! -f android/app/build.gradle ] && \
+             [ ! -f android/app/build.gradle.kts ]; then
+            echo "::error::Android app Gradle file missing"
+            exit 1
+          fi
+
           chmod +x android/gradlew
 
-      - name: Build SARA Debug APK
+          echo "Android project validation successful"
+
+      # 16. Check Java and Gradle
+      - name: Check Java and Gradle
         working-directory: android
         run: |
+          java -version
+          ./gradlew --version
+
+      # 17. Build Android APK
+      - name: Build SARA Debug APK
+        working-directory: android
+        shell: bash
+        run: |
+          set -o pipefail
+
           ./gradlew assembleDebug \
             --no-daemon \
-            --stacktrace
+            --stacktrace \
+            --info 2>&1 | tee ../gradle-build.log
 
+      # 18. Verify generated APK
       - name: Verify APK
+        shell: bash
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK"
+
+          if [ ! -s "$APK" ]; then
+            echo "::error::APK was not generated"
+            exit 1
+          fi
+
+          echo "SARA APK generated:"
           ls -lh "$APK"
 
-      - name: Upload SARA APK
+      # 19. Upload APK
+      - name: Upload SARA Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: SARA-Android-APK
+          name: SARA-Android-Debug-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload diagnostics
-        if: failure()
+      # 20. Upload diagnostic logs
+      - name: Upload build diagnostics
+        if: always() && failure()
         uses: actions/upload-artifact@v4
         with:
-          name: SARA-Build-Diagnostics
+          name: SARA-Android-Build-Diagnostics
           path: |
+            gradle-build.log
             android/**/build/reports/
             android/**/*.log
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
